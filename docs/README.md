@@ -4,6 +4,7 @@ Esta carpeta contiene la especificación funcional y técnica que guía el desar
 
 ## Índice
 - [Estándar de modelos de ingeniería](engineering/engineering-model-standard.md)
+- [Modelo de ingeniería — Conveyor de Banda Modular](engineering/families/modular-belt-conveyor.md)
 - [Modelo de cotizaciones y ciclo de vida](architecture/quotation-domain-model.md)
 - [Estándar de materiales, procesos y costos](costing/cost-catalog-standard.md)
 
@@ -15,4 +16,4 @@ Esta carpeta contiene la especificación funcional y técnica que guía el desar
 5. Las decisiones deben rastrearse a fuente, responsable, versión y estado.
 
 ## Estado
-Documentación inicial. El primer modelo será el Conveyor de Banda Modular. Sus reglas mecánicas y datos de fabricación se completarán con ensamble, planos, BOM y criterios validados.
+Documentación inicial. El primer modelo es el Conveyor de Banda Modular. Sus reglas confirmadas y pendientes se registran en su expediente de ingeniería; las fórmulas y datos de fabricación solo se liberarán al contar con fuentes y validación.

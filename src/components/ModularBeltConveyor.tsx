@@ -20,6 +20,11 @@ const defaultConfig: ManufacturingConfig = {
   components: []
 };
 
+function readConfig(_saved: unknown): ManufacturingConfig {
+  // No restaurar BOMs o parámetros de fabricación heredados en el flujo nuevo.
+  return { components: [] };
+}
+
 const categoryLabels: Record<ComponentCategory, string> = {
   laser_sheet: 'Chapa · corte láser',
   profile: 'Perfil · tramo comercial',

@@ -18,6 +18,15 @@ Cada dato debe conservar su procedencia y estado: `confirmed`, `provisional`, `p
 
 ## 2. Reglas confirmadas para el prototipo
 
+### 2.0 Entradas del vendedor y parámetros internos
+
+- El vendedor captura largo, ancho útil y altura de trabajo en metros.
+- El motor convierte internamente a milímetros/pulgadas cuando la regla o el catálogo lo requiera; las unidades internas siempre deben ser explícitas.
+- Márgenes de corte, kerf, separaciones, tolerancias, formatos de lámina, nesting y longitudes comerciales son parámetros internos. Se seleccionan desde tablas/catálogos por material, calibre y proceso; nunca se solicitan al vendedor.
+- La tabla de márgenes por material/calibre será suministrada por ingeniería e integrada como catálogo versionado.
+- El flujo de cotización inicia con un equipo nuevo sin CAD/BOM. La geometría y el despiece se generan paramétricamente desde requerimientos y reglas. No existe paso de carga de archivos SolidWorks para ventas.
+
+
 ### 2.1 Bastidor
 
 - Patín superior e inferior: dimensiones estándar definidas por el Excel.
@@ -30,9 +39,9 @@ Cada dato debe conservar su procedencia y estado: `confirmed`, `provisional`, `p
 
 Regla inicial acordada para la cantidad:
 
-`supportAssemblies = max(2, ceil(conveyorLengthMm / 1500))`
+`supportAssemblies = max(2, ceil(conveyorLengthMm / 1500))` (conversión interna: largo capturado en m × 1000)
 
-- Longitud en milímetros.
+- El vendedor captura el largo en metros; el motor lo convierte a milímetros para aplicar la regla.
 - Separación nominal máxima indicada: 1500 mm.
 - Cantidad mínima: dos ensambles.
 - Redondeo siempre hacia arriba.

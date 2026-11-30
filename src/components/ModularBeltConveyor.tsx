@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, CheckCircle2, ClipboardList, Layers3, LockKeyhole, Package, Ruler, Save, FolderOpen, Wrench, Info } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { calculateModularBeltPreview } from '../engineering/modularBeltConveyor';
@@ -9,16 +9,6 @@ const emptyRequirements: SalesRequirements = { length:'', usefulWidth:'', workin
 type ComponentCategory = 'laser_sheet' | 'profile' | 'nylamid' | 'commercial' | 'machined' | 'pending';
 type ComponentRule = { name: string; category: ComponentCategory; quantity: number; description?: string; cadEnvelopeMm?: string; flatPatternRequired?: boolean };
 type ManufacturingConfig = {
-  sheetWidthIn: string;
-  sheetLengthIn: string;
-  profileLengthMm: string;
-  laserGapMm: string;
-  sheetEdgeMarginMm: string;
-  laserKerfMm: string;
-  profileKerfMm: string;
-  profileEndTrimMm: string;
-  bomSource: 'reference_only' | 'solidworks_csv';
-  bomSourceFile?: string;
   components: ComponentRule[];
 };
 type Project = { id: string; project_name: string; project_code: string | null; description: string | null; updated_at: string; configuration?: Record<string, unknown> | null };
@@ -27,17 +17,13 @@ const sellerSteps: {id:Step;label:string;icon:any}[] = [{id:'identificacion',lab
 const engineeringSteps: {id:Step;label:string;icon:any}[] = [...sellerSteps.slice(0,2),{id:'configuracion',label:'Parámetros internos',icon:Wrench},{id:'componentes',label:'Ingeniería y despiece',icon:Layers3},sellerSteps[2]];
 
 const defaultConfig: ManufacturingConfig = {
-  sheetWidthIn: '48',
-  sheetLengthIn: '120',
-  profileLengthMm: '6000',
-  laserGapMm: '',
-  sheetEdgeMarginMm: '',
-  laserKerfMm: '',
-  profileKerfMm: '',
-  profileEndTrimMm: '',
-  bomSource: 'reference_only',
   components: []
 };
+
+function readConfig(_saved: unknown): ManufacturingConfig {
+  // No restaurar BOMs o parámetros de fabricación heredados en el flujo nuevo.
+  return { components: [] };
+}
 
 const categoryLabels: Record<ComponentCategory, string> = {
   laser_sheet: 'Chapa · corte láser',
@@ -80,62 +66,6 @@ function parseDelimitedText(source: string): string[][] {
   return rows;
 }
 
-function parseSolidWorksBomCsv(source: string, existing: ComponentRule[]): ComponentRule[] {
-  const rows = parseDelimitedText(source);
-  const headerIndex = rows.findIndex(row => {
-    const headers = row.map(normalizeBomText);
-    return headers.some(h => ['qty', 'quantity', 'cantidad', 'cant'].includes(h))
-      && headers.some(h => ['part number', 'part no', 'part name', 'component name', 'file name', 'filename', 'description', 'descripcion', 'name', 'nombre', 'numero de pieza'].includes(h));
-  });
-  if (headerIndex < 0) throw new Error('No encontré columnas de componente y cantidad. Exporta el BOM con columnas Part Number o Description y QTY.');
-  const headers = rows[headerIndex].map(normalizeBomText);
-  const quantityIndex = headers.findIndex(h => ['qty', 'quantity', 'cantidad', 'cant'].includes(h));
-  const partNumberIndex = headers.findIndex(h => ['part number', 'part no', 'numero de pieza'].includes(h));
-  const descriptionIndex = headers.findIndex(h => ['description', 'descripcion', 'part name', 'component name', 'file name', 'filename', 'name', 'nombre'].includes(h));
-  const nameIndex = partNumberIndex >= 0 ? partNumberIndex : descriptionIndex;
-  if (nameIndex < 0 || quantityIndex < 0) throw new Error('El BOM debe incluir el identificador de pieza y la cantidad.');
-  const normalize = (name: string) => normalizeBomText(name);
-  const grouped = new Map<string, ComponentRule>();
-  for (const row of rows.slice(headerIndex + 1)) {
-    const name = (row[nameIndex] || '').trim();
-    const description = descriptionIndex >= 0 && descriptionIndex !== nameIndex ? (row[descriptionIndex] || '').trim() : '';
-    const quantityText = (row[quantityIndex] || '').replace(/,/g, '.').trim();
-    const quantity = Number(quantityText);
-    if (!name || !Number.isFinite(quantity) || quantity <= 0) continue;
-    const key = normalize(name);
-    const prior = existing.find(item => normalize(item.name) === key || (!!description && normalize(item.name) === normalize(description)));
-    const current = grouped.get(key);
-    if (current) current.quantity += quantity;
-    else grouped.set(key, {
-      name,
-      description: description || undefined,
-      quantity,
-      category: prior?.category || 'pending',
-      cadEnvelopeMm: prior?.cadEnvelopeMm,
-      flatPatternRequired: prior?.flatPatternRequired,
-    });
-  }
-  const result = Array.from(grouped.values());
-  if (!result.length) throw new Error('No encontré renglones válidos con cantidad en el archivo.');
-  return result;
-}
-
-function readConfig(value: unknown): ManufacturingConfig {
-  if (!value || typeof value !== 'object') return defaultConfig;
-  const raw = value as Partial<ManufacturingConfig>;
-  const saved = Array.isArray(raw.components) ? raw.components : [];
-  const validCategory = (category: unknown): category is ComponentCategory =>
-    typeof category === 'string' && ['laser_sheet','profile','nylamid','commercial','machined','pending'].includes(category);
-  const normalize = (name: string) => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  const savedCategories = saved.filter((item): item is ComponentRule =>
-    !!item && typeof item.name === 'string' && item.name.length > 0 && validCategory(item.category)
-  );
-  const validSaved = savedCategories.filter(item =>
-    Number.isFinite(Number(item.quantity)) && Number(item.quantity) > 0
-  ).map(item => ({ ...item, quantity: Number(item.quantity) }));
-  const components = raw.bomSource === 'solidworks_csv' && validSaved.length ? validSaved : [];
-  return { ...defaultConfig, ...raw, bomSource: raw.bomSource === 'solidworks_csv' ? 'solidworks_csv' : 'reference_only', components };
-}
 
 export default function ModularBeltConveyor({ userId, role }: { userId: string; role: 'vendedor' | 'administrador' }) {
  const isAdmin = role === 'administrador';
@@ -183,24 +113,7 @@ export default function ModularBeltConveyor({ userId, role }: { userId: string; 
  function updateComponent(index:number, category:ComponentCategory) {
   setConfig(current=>({...current,components:current.components.map((item,i)=>i===index?{...item,category}:item)}));
  }
- async function importSolidWorksBom(event: ChangeEvent<HTMLInputElement>) {
-  const file = event.target.files?.[0];
-  if (!file) return;
-  setMessage('');
-  try {
-   const text = await file.text();
-   const components = parseSolidWorksBomCsv(text, config.components);
-   setConfig(current => ({ ...current, components, bomSource: 'solidworks_csv', bomSourceFile: file.name }));
-   setMessage(`BOM de referencia importada: ${components.length} referencias y ${components.reduce((sum,item)=>sum+item.quantity,0)} piezas. Se conserva como caso especial; no modifica las reglas generales del Excel.`);
-  } catch (error) {
-   setMessage('No se pudo importar el BOM: ' + (error instanceof Error ? error.message : 'formato no reconocido.'));
-  } finally {
-   event.target.value = '';
-  }
- }
- function updateSetting(key:Exclude<keyof ManufacturingConfig,'components'>, value:string) {
-  setConfig(current=>({...current,[key]:value}));
- }
+
 
  return <div className="modular-builder">
   <div className="builder-intro"><div><small>CONFIGURADOR DE EQUIPOS · FAMILIA 01</small><h2>Conveyor de Banda Modular</h2><p>Captura los requerimientos del cliente. Los cálculos y parámetros de fabricación se procesan internamente.</p></div><span className="equipment-tag">MODELO EN CONFIGURACIÓN</span></div>
@@ -211,14 +124,10 @@ export default function ModularBeltConveyor({ userId, role }: { userId: string; 
   <div className="builder-progress">{steps.map((s,i)=>{const Icon=s.icon;return <button type="button" key={s.id} className={step===s.id?'builder-step current':i<index?'builder-step completed':'builder-step'} onClick={()=>setStep(s.id)}><Icon size={17}/><span><small>ETAPA {i+1}</small><b>{s.label}</b></span></button>})}</div>
   <section className="builder-card">
    {step==='identificacion'&&<><div className="builder-section-title"><ClipboardList/><div><h3>Identificación del proyecto</h3><p>Datos generales para organizar la cotización.</p></div></div><div className="builder-fields"><label>Nombre del proyecto<input value={name} onChange={e=>setName(e.target.value)} placeholder="Ej. Línea de empaque · Conveyor 01" maxLength={150}/></label><label>Clave o número de proyecto<input value={code} onChange={e=>setCode(e.target.value)} placeholder="Clave interna (opcional)" maxLength={60}/></label><label className="field-full">Descripción / requerimiento del cliente<textarea rows={4} value={description} onChange={e=>setDescription(e.target.value)} placeholder="Describe brevemente la necesidad del cliente." maxLength={2000}/></label></div><div className="builder-hint"><CheckCircle2/><span>La identificación se puede guardar como borrador. Los datos técnicos y cálculos se definirán con tus especificaciones.</span></div></>}
-   {step==='requerimientos'&&<><div className="builder-section-title"><Ruler/><div><h3>Requerimientos del cliente</h3><p>El vendedor captura las necesidades del equipo; no necesita definir parámetros de fabricación.</p></div></div><div className="builder-fields"><label>Largo del conveyor (mm)<input type="number" min="0" step="any" value={requirements.length} onChange={e=>updateRequirement('length',e.target.value)} placeholder="Largo requerido"/></label><label>Ancho útil (mm)<input type="number" min="0" step="any" value={requirements.usefulWidth} onChange={e=>updateRequirement('usefulWidth',e.target.value)} placeholder="Ancho de transporte"/></label><label>Altura de trabajo (mm)<input type="number" min="0" step="any" value={requirements.workingHeight} onChange={e=>updateRequirement('workingHeight',e.target.value)} placeholder="Altura requerida"/></label><label>Tipo de banda<select value={requirements.beltType} onChange={e=>updateRequirement('beltType',e.target.value)}><option value="">Seleccionar banda</option><option value="intralox-s1400-ft">Intralox S1400 Flat Top · referencia del ensamble</option><option value="pending-catalog">Otra banda · pendiente de catálogo</option></select></label><label>Tipo de producto<input value={requirements.productType} onChange={e=>updateRequirement('productType',e.target.value)} placeholder="Descripción del producto"/></label><label>Largo del producto (mm)<input type="number" min="0" step="any" value={requirements.productLength} onChange={e=>updateRequirement('productLength',e.target.value)}/></label><label>Ancho del producto (mm)<input type="number" min="0" step="any" value={requirements.productWidth} onChange={e=>updateRequirement('productWidth',e.target.value)}/></label><label>Peso por producto (kg)<input type="number" min="0" step="any" value={requirements.productWeight} onChange={e=>updateRequirement('productWeight',e.target.value)}/></label><label>Velocidad requerida<input value={requirements.speed} onChange={e=>updateRequirement('speed',e.target.value)} placeholder="Ej. m/min"/></label><label>Producción requerida<input value={requirements.production} onChange={e=>updateRequirement('production',e.target.value)} placeholder="Ej. piezas/hora"/></label><label className="field-full">Características especiales del producto<textarea rows={2} value={requirements.productNotes} onChange={e=>updateRequirement('productNotes',e.target.value)} placeholder="Alimenticio, farmacéutico, temperatura, humedad, etc."/></label><label>Guardas requeridas<input value={requirements.guards} onChange={e=>updateRequirement('guards',e.target.value)} placeholder="No / fijas / ajustables / descripción"/></label><label>Tipo de soportes<input value={requirements.supports} onChange={e=>updateRequirement('supports',e.target.value)} placeholder="H / Bipod / Tripod / otro"/></label><label>Material y acabado solicitado<input value={requirements.materialFinish} onChange={e=>updateRequirement('materialFinish',e.target.value)} placeholder="Si el cliente lo especifica"/></label><label className="field-full">Topes y otros complementos<textarea rows={2} value={requirements.accessories} onChange={e=>updateRequirement('accessories',e.target.value)} placeholder="Describe accesorios o condiciones adicionales"/></label></div><div className="builder-hint"><Info/><span>Los datos de lámina, tramos comerciales, kerf, nesting, dobleces y tolerancias no se capturan aquí. Son parámetros internos de ingeniería.</span></div></>}
-   {step==='configuracion'&&isAdmin&&<><div className="builder-section-title"><Ruler/><div><h3>Reglas generales de fabricación</h3><p>Medidas comerciales definidas para este proyecto.</p></div></div><div className="manufacturing-settings">
-    <div className="manufacturing-setting"><b>Lámina para corte láser</b><label>Ancho (pulgadas)<input type="number" min="0" step="0.01" value={config.sheetWidthIn} onChange={e=>updateSetting('sheetWidthIn',e.target.value)}/></label><label>Largo (pulgadas)<input type="number" min="0" step="0.01" value={config.sheetLengthIn} onChange={e=>updateSetting('sheetLengthIn',e.target.value)}/></label></div>
-    <div className="manufacturing-setting"><b>Perfiles comerciales</b><label>Longitud del tramo (mm)<input type="number" min="0" step="1" value={config.profileLengthMm} onChange={e=>updateSetting('profileLengthMm',e.target.value)}/></label></div>
-    <div className="manufacturing-setting"><b>Parámetros de proceso por definir</b><label>Separación entre piezas láser (mm)<input type="number" min="0" step="0.1" placeholder="Pendiente" value={config.laserGapMm} onChange={e=>updateSetting('laserGapMm',e.target.value)}/></label><label>Margen de borde de lámina (mm)<input type="number" min="0" step="0.1" placeholder="Pendiente" value={config.sheetEdgeMarginMm} onChange={e=>updateSetting('sheetEdgeMarginMm',e.target.value)}/></label><label>Kerf láser (mm)<input type="number" min="0" step="0.1" placeholder="Pendiente" value={config.laserKerfMm} onChange={e=>updateSetting('laserKerfMm',e.target.value)}/></label><label>Kerf de sierra (mm)<input type="number" min="0" step="0.1" placeholder="Pendiente" value={config.profileKerfMm} onChange={e=>updateSetting('profileKerfMm',e.target.value)}/></label><label>Recorte de extremos de perfil (mm)<input type="number" min="0" step="0.1" placeholder="Pendiente" value={config.profileEndTrimMm} onChange={e=>updateSetting('profileEndTrimMm',e.target.value)}/></label></div>
-   </div><div className="builder-hint"><Info/><span>Las láminas se anidan por material y espesor. Los perfiles se optimizan por material y sección. Los parámetros de corte que aún no has definido se mantienen vacíos; no se usan valores supuestos.</span></div></>}
-   {step==='componentes'&&isAdmin&&<><div className="builder-section-title"><Package/><div><h3>BOM de referencia · aplicación especial</h3><p>{config.components.reduce((sum,item)=>sum+item.quantity,0)} piezas · {config.components.length} referencias únicas · Fuente: {config.bomSource==='solidworks_csv'?'BOM especial importada':'sin BOM de referencia cargada'}. </p></div></div><div className="bom-import-panel"><label>Importar lista de materiales de SolidWorks (CSV)<input type="file" accept=".csv,text/csv,.txt,text/plain" onChange={e=>void importSolidWorksBom(e)}/></label><small>Usa una BOM de tipo “Solo piezas” de la configuración activa, con columnas Part Number o Description y QTY. Se conserva únicamente para comparar la aplicación especial; no reemplaza las reglas generales del Excel.</small>{config.bomSourceFile&&<small>Archivo importado: {config.bomSourceFile}</small>}</div><div className="component-rules"><div className="component-rule-header component-rule-bom-header"><span>Componente</span><span>Cantidad</span><span>Tratamiento</span></div>{config.components.length===0&&<div className="table-empty">No hay BOM especial cargada. El despiece general se generará desde las reglas del Excel.</div>}{config.components.map((item,i)=><div className="component-rule component-bom-row" key={item.name}><span className="component-bom-name"><b>{item.name}</b>{item.description&&<small>{item.description}</small>}{item.flatPatternRequired&&<small className="flat-pattern-flag">Requiere desarrollo plano</small>}</span><strong className="component-quantity">{item.quantity}</strong><select value={item.category} onChange={e=>updateComponent(i,e.target.value as ComponentCategory)}>{Object.entries(categoryLabels).map(([value,label])=><option value={value} key={value}>{label}</option>)}</select></div>)}</div><div className="builder-hint"><Info/><span>Esta lista es únicamente una referencia del caso especial importado. Sus cantidades y envolventes no se usan como reglas generales del modelo.</span></div><div className="builder-hint"><LockKeyhole/><span>{config.bomSource==='solidworks_csv'?'BOM especial conservada solo para comparación.':'Las reglas generales del modelo se calculan independientemente desde el Excel.'}</span></div></>}
-   {step==='revision'&&<><div className="builder-section-title"><CheckCircle2/><div><h3>Revisión del proyecto</h3><p>Resumen de identificación y reglas de fabricación.</p></div></div>{(() => { const parsedLength = Number(requirements.length); const preview = calculateModularBeltPreview({ conveyorLengthMm: requirements.length.trim() && Number.isFinite(parsedLength) && parsedLength > 0 ? parsedLength : null }); return <section className="builder-card" style={{ marginBottom: 16 }}><div className="builder-section-title"><Wrench/><div><h3>Vista previa del motor de ingeniería</h3><p>Reglas confirmadas y pendientes visibles; no equivale a liberación de fabricación.</p></div></div><div className="component-rules">{preview.checks.map(check => <div className="component-rule" key={check.id}><span><b>{check.label}</b><small>{check.detail}</small></span><strong className="component-quantity">{check.value}</strong></div>)}</div><div className="builder-hint"><Info/><span>Estado del cálculo: {preview.status === 'preliminary' ? 'Preliminar' : preview.status === 'technical_review' ? 'Revisión técnica' : 'Bloqueado'}. Los datos provisionales de la BOM especial no se usan como reglas generales.</span></div></section>; })()}<div className="review-list"><span>Equipo<b>Conveyor de Banda Modular</b></span><span>Proyecto<b>{name||'Sin nombre asignado'}</b></span><span>Clave<b>{code||'Sin clave'}</b></span><span>Descripción<b>{description||'Sin descripción'}</b></span><span>Largo solicitado<b>{requirements.length ? `${requirements.length} mm` : 'Pendiente'}</b></span><span>Ancho útil<b>{requirements.usefulWidth ? `${requirements.usefulWidth} mm` : 'Pendiente'}</b></span><span>Altura de trabajo<b>{requirements.workingHeight ? `${requirements.workingHeight} mm` : 'Pendiente'}</b></span><span>Tipo de banda<b>{requirements.beltType==='intralox-s1400-ft'?'Intralox S1400 Flat Top':requirements.beltType==='pending-catalog'?'Otra banda · pendiente de catálogo':'Sin seleccionar'}</b></span><span>Producto<b>{requirements.productType||'Pendiente'}</b></span>{isAdmin&&<><span>Lámina<b>{config.sheetWidthIn} × {config.sheetLengthIn} pulgadas</b></span><span>Tramo de perfil<b>{config.profileLengthMm} mm</b></span><span>Piezas en BOM de referencia<b>{config.components.reduce((sum,item)=>sum+item.quantity,0)}</b></span><span>Ocurrencias chapa láser<b>{config.components.filter(x=>x.category==='laser_sheet').reduce((sum,item)=>sum+item.quantity,0)}</b></span><span>Ocurrencias Nylamid<b>{config.components.filter(x=>x.category==='nylamid').reduce((sum,item)=>sum+item.quantity,0)}</b></span><span>Ocurrencias comerciales<b>{config.components.filter(x=>x.category==='commercial').reduce((sum,item)=>sum+item.quantity,0)}</b></span><span>Ocurrencias por clasificar<b>{config.components.filter(x=>x.category==='pending').reduce((sum,item)=>sum+item.quantity,0)}</b></span><span>Estado<b>{projectId?'Borrador guardado':'Sin guardar'}</b></span></>}</div><div className="builder-hint"><LockKeyhole/><span>Esta etapa registra reglas y clasificación preliminar; no presenta cantidades, desarrollos ni costos hasta validar la información geométrica y comercial.</span></div></>}
+   {step==='requerimientos'&&<><div className="builder-section-title"><Ruler/><div><h3>Requerimientos del cliente</h3><p>El vendedor captura las necesidades del equipo; no necesita definir parámetros de fabricación.</p></div></div><div className="builder-fields"><label>Largo del conveyor (m)<input type="number" min="0" step="any" value={requirements.length} onChange={e=>updateRequirement('length',e.target.value)} placeholder="Largo requerido"/></label><label>Ancho útil (m)<input type="number" min="0" step="any" value={requirements.usefulWidth} onChange={e=>updateRequirement('usefulWidth',e.target.value)} placeholder="Ancho de transporte"/></label><label>Altura de trabajo (m)<input type="number" min="0" step="any" value={requirements.workingHeight} onChange={e=>updateRequirement('workingHeight',e.target.value)} placeholder="Altura requerida"/></label><label>Tipo de banda<select value={requirements.beltType} onChange={e=>updateRequirement('beltType',e.target.value)}><option value="">Seleccionar banda</option><option value="intralox-s1400-ft">Intralox S1400 Flat Top · referencia del ensamble</option><option value="pending-catalog">Otra banda · pendiente de catálogo</option></select></label><label>Tipo de producto<input value={requirements.productType} onChange={e=>updateRequirement('productType',e.target.value)} placeholder="Descripción del producto"/></label><label>Largo del producto (mm)<input type="number" min="0" step="any" value={requirements.productLength} onChange={e=>updateRequirement('productLength',e.target.value)}/></label><label>Ancho del producto (mm)<input type="number" min="0" step="any" value={requirements.productWidth} onChange={e=>updateRequirement('productWidth',e.target.value)}/></label><label>Peso por producto (kg)<input type="number" min="0" step="any" value={requirements.productWeight} onChange={e=>updateRequirement('productWeight',e.target.value)}/></label><label>Velocidad requerida<input value={requirements.speed} onChange={e=>updateRequirement('speed',e.target.value)} placeholder="Ej. m/min"/></label><label>Producción requerida<input value={requirements.production} onChange={e=>updateRequirement('production',e.target.value)} placeholder="Ej. piezas/hora"/></label><label className="field-full">Características especiales del producto<textarea rows={2} value={requirements.productNotes} onChange={e=>updateRequirement('productNotes',e.target.value)} placeholder="Alimenticio, farmacéutico, temperatura, humedad, etc."/></label><label>Guardas requeridas<input value={requirements.guards} onChange={e=>updateRequirement('guards',e.target.value)} placeholder="No / fijas / ajustables / descripción"/></label><label>Tipo de soportes<input value={requirements.supports} onChange={e=>updateRequirement('supports',e.target.value)} placeholder="H / Bipod / Tripod / otro"/></label><label>Material y acabado solicitado<input value={requirements.materialFinish} onChange={e=>updateRequirement('materialFinish',e.target.value)} placeholder="Si el cliente lo especifica"/></label><label className="field-full">Topes y otros complementos<textarea rows={2} value={requirements.accessories} onChange={e=>updateRequirement('accessories',e.target.value)} placeholder="Describe accesorios o condiciones adicionales"/></label></div><div className="builder-hint"><Info/><span>Los datos de lámina, tramos comerciales, kerf, nesting, dobleces y tolerancias no se capturan aquí. Son parámetros internos de ingeniería.</span></div></>}
+   {step==='configuracion'&&isAdmin&&<><div className="builder-section-title"><Wrench/><div><h3>Parámetros internos de ingeniería y fabricación</h3><p>Solo administración e ingeniería. El vendedor no captura ni modifica estos parámetros.</p></div></div><div className="builder-hint"><Info/><span>Los márgenes de corte, kerf, formato de lámina, tramos comerciales, tolerancias y nesting se resolverán automáticamente mediante catálogos y tablas internas. La tabla de márgenes por calibre y material está pendiente de integrar.</span></div><div className="component-rules"><div className="component-rule"><span><b>Márgenes de corte</b><small>Selección automática por material y calibre.</small></span><strong className="component-quantity">Pendiente de tabla</strong></div><div className="component-rule"><span><b>Formatos y tramos comerciales</b><small>Catálogo interno de materia prima.</small></span><strong className="component-quantity">Interno</strong></div><div className="component-rule"><span><b>Kerf, separaciones y tolerancias</b><small>Parámetros de proceso administrados internamente.</small></span><strong className="component-quantity">Interno</strong></div></div></>}
+   {step==='componentes'&&isAdmin&&<><div className="builder-section-title"><Package/><div><h3>Ingeniería y despiece paramétrico</h3><p>El despiece se generará desde las reglas del modelo y los requerimientos del equipo; no se carga una BOM de SolidWorks.</p></div></div><div className="builder-hint"><Info/><span>Las cantidades de la aplicación especial de 1900 mm se conservan como referencia externa. No se usan para inicializar ni calcular un equipo nuevo.</span></div><div className="component-rules">{config.components.length===0?<div className="table-empty">El motor de despiece aún no tiene reglas suficientes para generar componentes. Al integrar cada regla, las piezas calculadas aparecerán aquí con su fuente y estado.</div>:config.components.map(item=><div className="component-rule" key={item.name}><span><b>{item.name}</b><small>{item.description}</small></span><strong className="component-quantity">{item.quantity}</strong></div>)}</div></>}
+   {step==='revision'&&<><div className="builder-section-title"><CheckCircle2/><div><h3>Revisión del proyecto</h3><p>Resumen de identificación y reglas de fabricación.</p></div></div>{(() => { const parsedLength = Number(requirements.length); const preview = calculateModularBeltPreview({ conveyorLengthMm: requirements.length.trim() && Number.isFinite(parsedLength) && parsedLength > 0 ? parsedLength * 1000 : null }); return <section className="builder-card" style={{ marginBottom: 16 }}><div className="builder-section-title"><Wrench/><div><h3>Vista previa del motor de ingeniería</h3><p>Reglas confirmadas y pendientes visibles; no equivale a liberación de fabricación.</p></div></div><div className="component-rules">{preview.checks.map(check => <div className="component-rule" key={check.id}><span><b>{check.label}</b><small>{check.detail}</small></span><strong className="component-quantity">{check.value}</strong></div>)}</div><div className="builder-hint"><Info/><span>Estado del cálculo: {preview.status === 'preliminary' ? 'Preliminar' : preview.status === 'technical_review' ? 'Revisión técnica' : 'Bloqueado'}. Los datos provisionales de la BOM especial no se usan como reglas generales.</span></div></section>; })()}<div className="review-list"><span>Equipo<b>Conveyor de Banda Modular</b></span><span>Proyecto<b>{name||'Sin nombre asignado'}</b></span><span>Clave<b>{code||'Sin clave'}</b></span><span>Descripción<b>{description||'Sin descripción'}</b></span><span>Largo solicitado<b>{requirements.length ? `${requirements.length} m` : 'Pendiente'}</b></span><span>Ancho útil<b>{requirements.usefulWidth ? `${requirements.usefulWidth} m` : 'Pendiente'}</b></span><span>Altura de trabajo<b>{requirements.workingHeight ? `${requirements.workingHeight} m` : 'Pendiente'}</b></span><span>Tipo de banda<b>{requirements.beltType==='intralox-s1400-ft'?'Intralox S1400 Flat Top':requirements.beltType==='pending-catalog'?'Otra banda · pendiente de catálogo':'Sin seleccionar'}</b></span><span>Producto<b>{requirements.productType||'Pendiente'}</b></span>{isAdmin&&<><span>Estado<b>{projectId?'Borrador guardado':'Sin guardar'}</b></span></>}</div><div className="builder-hint"><LockKeyhole/><span>Esta etapa registra reglas y clasificación preliminar; no presenta cantidades, desarrollos ni costos hasta validar la información geométrica y comercial.</span></div></>}
    {message&&<div className={message.startsWith('No se pudo')?'error-message':'builder-hint'}>{message}</div>}
    <div className="builder-actions"><button type="button" className="secondary-action" disabled={index===0} onClick={()=>setStep(steps[Math.max(0,index-1)].id)}><ArrowLeft size={16}/> Anterior</button><div className="builder-action-right"><button type="button" className="secondary-action" onClick={()=>void saveProject()} disabled={saving||!name.trim()}><Save size={15}/>{saving?'Guardando…':'Guardar borrador'}</button>{index<steps.length-1&&<button type="button" className="primary" onClick={()=>setStep(steps[index+1].id)}>Continuar <ArrowRight size={16}/></button>}</div></div>
   </section><div className="calculation-lock"><LockKeyhole/><span><b>Motor de cotización interno</b><small>{isAdmin?'Los parámetros de ingeniería se administran en esta vista restringida.':'La aplicación calculará materiales, componentes, fabricación y costos a partir de estos requerimientos.'}</small></span></div>
